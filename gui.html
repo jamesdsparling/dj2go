@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>DJ2Go test panel</title>
+<style>
+  body { margin: 0; padding: 24px; background: #d9dbde; color: #1b1c1f; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1300px; margin: auto; }
+  svg { width: 100%; display: block; user-select: none; }
+  text { font: 700 8px system-ui, sans-serif; fill: #e8e8ea; text-anchor: middle; pointer-events: none; }
+  text.val { font: 600 9px ui-monospace, monospace; fill: #ffd15c; }
+  .btn { fill: #8d9096; stroke: #55585e; stroke-width: 1.5; }
+  .btn + text { fill: #111; }
+  .led { fill: #17151a; stroke-width: 2; cursor: pointer; }
+  .red { stroke: #a3262b; } .green { stroke: #23803a; }
+  .lit .red { fill: #ff3b41; } .lit .green { fill: #35d95f; }
+  .lit .led + text { fill: #111; }
+  .down .btn { fill: #ffd15c; }
+  .down .btn, .down .led { stroke: #fff; stroke-width: 4; }
+  .knob, .wheel { fill: #9a9da3; stroke: #44474c; stroke-width: 2; }
+  .mark { stroke: #111; stroke-width: 3; stroke-linecap: round; }
+  .slot { stroke: #000; stroke-width: 6; stroke-linecap: round; }
+  .tick { stroke: #6d6a73; }
+  .cap { fill: #b9bcc2; stroke: #000; }
+  .dimple { fill: #6f7278; }
+  .unknown { opacity: .35; }
+  .dot { fill: #6d6a73; } .seen > .dot { fill: #4aa8ff; }
+  #status { display: flex; gap: 32px; flex-wrap: wrap; margin-top: 16px; }
+  #last { font-family: ui-monospace, monospace; }
+</style>
+<main>
+  <svg id="panel" viewBox="0 0 812 215" role="img" aria-label="Numark DJ2Go controls"></svg>
+  <div id="status"><span id="conn">Connecting…</span><span id="last">Touch a control</span></div>
+  <p><b id="count"></b> <span id="todo"></span></p>
+  <p>Dots turn blue once a control has sent something. Click Cue, Play, Sync or PFL here to switch
+     that LED on the device. Faders and knobs stay faded until moved, because the device only reports changes.</p>
+</main>
+<script>
+const svg = document.getElementById("panel"), groups = {}, updaters = {};
+function el(parent, tag, attrs = {}, text) {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text !== undefined) e.textContent = text;
+  return parent.appendChild(e);
+}
+const group = name => groups[name] = el(svg, "g");
+const dot = (g, x, y) => el(g, "circle", {class: "dot", cx: x, cy: y, r: 2.5});
+const label = (g, x, y, t, cls = "") => el(g, "text", {x, y, class: cls}, t);
+
+el(svg, "rect", {width: 812, height: 215, rx: 12, fill: "#1d1a20"});
+label(svg, 412, 137, "Numark").style.fontSize = "18px";
+
+function ledButton(name, x, y, size, color, text, above) {
+  const g = group(name), h = size / 2;
+  const r = el(g, "rect", {class: "led " + color, x: x-h, y: y-h, width: size, height: size, rx: 4});
+  label(g, x, above ? y-h-5 : y+3, text);
+  if (above) g.lastChild.style.fill = "#e8e8ea";
+  dot(g, x+h-5, y+h-5);
+  r.onclick = () => fetch("/led/" + name, {method: "POST"});
+}
+function bend(name, x, sign) {
+  const g = group(name);
+  el(g, "circle", {class: "btn", cx: x, cy: 38, r: 11});
+  label(g, x, 41, sign);
+  dot(g, x, 55);
+}
+function arc(name, from, to, lines) {
+  const g = group(name), cx = 412, cy = 50, a = from*Math.PI/180, b = to*Math.PI/180;
+  const p = (r, t) => `${cx + r*Math.cos(t)} ${cy + r*Math.sin(t)}`;
+  el(g, "path", {class: "btn", d: `M${p(38,a)} A38 38 0 0 1 ${p(38,b)} L${p(68,b)} A68 68 0 0 0 ${p(68,a)} Z`});
+  const m = (a+b)/2, x = cx + 53*Math.cos(m), y = cy + 53*Math.sin(m);
+  lines.forEach((t, i) => { label(g, x, y + 3 + (i - (lines.length-1)/2)*9, t).style.fill = "#111"; });
+  dot(g, cx + 75*Math.cos(m), cy + 75*Math.sin(m));
+}
+function knob(name, x, text) {
+  const g = group(name);
+  el(g, "circle", {class: "knob", cx: x, cy: 40, r: 19});
+  const mark = el(g, "line", {class: "mark", x1: x, y1: 33, x2: x, y2: 24});
+  label(g, x, 72, text);
+  const val = label(g, x, 13, "?", "val");
+  dot(g, x+24, 58);
+  updaters[name] = v => { val.textContent = v ?? "?"; mark.setAttribute("transform", `rotate(${((v ?? 63.5)/127 - .5)*270} ${x} 40)`); };
+}
+function fader(name, x1, y1, x2, y2, text, tx, ty, vx, vy) {
+  const g = group(name), vertical = x1 === x2;
+  for (let i = 0; i <= 10; i++) {
+    const x = x1 + (x2-x1)*i/10, y = y1 + (y2-y1)*i/10;
+    el(g, "line", vertical ? {class: "tick", x1: x-18, x2: x+18, y1: y, y2: y} : {class: "tick", x1: x, x2: x, y1: y-12, y2: y+12});
+  }
+  el(g, "line", {class: "slot", x1, y1, x2, y2});
+  const cap = el(g, "rect", vertical ? {class: "cap", x: -20, y: -9, width: 40, height: 18, rx: 3} : {class: "cap", x: -9, y: -17, width: 18, height: 34, rx: 3});
+  if (text) label(g, tx, ty, text);
+  const val = label(g, vx, vy, "?", "val");
+  dot(g, vx+15, vy-3);
+  updaters[name] = v => { const f = (v ?? 63.5)/127; val.textContent = v ?? "?"; cap.setAttribute("transform", `translate(${x1+(x2-x1)*f} ${y1+(y2-y1)*f})`); };
+}
+function encoder(name, x, y, r, stepsPerTurn, text) {
+  const g = group(name);
+  el(g, "circle", {class: "wheel", cx: x, cy: y, r});
+  const mark = r > 40 ? el(g, "circle", {class: "dimple", cx: x, cy: y - r*.65, r: 11})
+                      : el(g, "line", {class: "mark", x1: x, y1: y-r+4, x2: x, y2: y-r+11});
+  if (text) label(g, x, y-3, text).style.fill = "#111";
+  const val = label(g, x, y+(text ? 9 : 4), "0", "val"); val.style.fill = "#111";
+  dot(g, x, y+r-6);
+  updaters[name] = v => { val.textContent = v; mark.setAttribute("transform", `rotate(${v*360/stepsPerTurn} ${x} ${y})`); };
+}
+
+fader("a.pitch", 37, 32, 37, 180, "PITCH A", 37, 16, 37, 205);
+fader("b.pitch", 775, 32, 775, 180, "PITCH B", 775, 16, 775, 205);
+label(svg, 116, 18, "PITCH BEND"); label(svg, 704, 18, "PITCH BEND");
+bend("a.bend-", 96, "−"); bend("a.bend+", 135, "+");
+bend("b.bend-", 684, "−"); bend("b.bend+", 723, "+");
+ledButton("a.sync", 92, 91, 29, "green", "SYNC", true); ledButton("a.pfl", 134, 91, 29, "red", "PFL", true);
+ledButton("b.pfl", 685, 91, 29, "red", "PFL", true); ledButton("b.sync", 725, 91, 29, "green", "SYNC", true);
+ledButton("a.cue", 99, 167, 41, "red", "CUE"); ledButton("a.play", 156, 160, 55, "green", "▮▮ ▶");
+ledButton("b.cue", 658, 167, 41, "red", "CUE"); ledButton("b.play", 715, 160, 55, "green", "▮▮ ▶");
+knob("a.volume", 209, "VOLUME A"); knob("master", 303, "MASTER");
+knob("headphone", 520, "HEADPHONE"); knob("b.volume", 613, "VOLUME B");
+encoder("a.wheel", 256, 140, 58, 60); encoder("b.wheel", 567, 140, 58, 60);
+encoder("browse", 412, 50, 30, 16, "TRACK");
+arc("a.load", 155, 205, ["LOAD", "A"]); arc("b.load", -25, 25, ["LOAD", "B"]);
+arc("back", 98, 149, ["BACK"]); arc("enter", 31, 82, ["ENTER"]);
+fader("crossfader", 342, 178, 482, 178, "", 0, 0, 412, 208);
+
+const $ = id => document.getElementById(id);
+const stream = new EventSource("/events");
+stream.onerror = () => $("conn").textContent = "○ Lost gui.py; is it still running?";
+stream.onmessage = ({data}) => {
+  const s = JSON.parse(data), seen = new Set(s.seen), leds = new Set(s.leds);
+  $("conn").textContent = (s.connected ? "● Controller connected" : "○ Controller not connected; waiting for it")
+    + (s.drops ? ` (USB dropouts: ${s.drops})` : "");
+  for (const name in groups) {
+    const v = s.values[name], c = groups[name].classList;
+    c.toggle("seen", seen.has(name));
+    c.toggle("lit", leds.has(name));
+    c.toggle("unknown", v === null);
+    if (updaters[name]) updaters[name](v); else c.toggle("down", v === 1);
+  }
+  if (s.last) $("last").textContent = `Last: ${s.last.name} = ${s.last.value}`;
+  const todo = Object.keys(groups).filter(n => !seen.has(n));
+  $("count").textContent = `${seen.size} of ${Object.keys(groups).length} controls tested.`;
+  $("todo").textContent = todo.length ? "Still to try: " + todo.join(", ") : "Everything responds.";
+};
+</script>
+</html>

@@ -8,6 +8,8 @@ Read the controls of a Numark DJ2Go and switch its LEDs from Python.
 | `link.py` | `Link`, with the same `led()` and `poll()`, which survives USB dropouts (macOS only) |
 | `gui.py` | A test panel in the browser that shows every control live and switches the LEDs (macOS only, as it uses `link.py`) |
 
+![The test panel, with every control of the DJ2Go](docs/screenshots/panel.png)
+
 ## Setup
 
 Needs Python 3.9 or later.
